@@ -19,7 +19,9 @@ namespace DOW4UnitTester.UI
     {
         internal const float MaxWidth = 560f;
         internal const float MinWidth = 440f;
-        internal const float Height = 860f;
+        internal const float MinHeight = 420f;
+        /// <summary>Current height (UI.SpawnHeight, clamped to the screen by TesterWindow each frame).</summary>
+        internal static float Height = 860f;
         private const float RowStride = UiStyle.Row + 2f;
         private const float ScrollColW = 36f;
 
@@ -59,9 +61,10 @@ namespace DOW4UnitTester.UI
             var pad = UiStyle.Pad;
             var inner = width - 2 * pad;
             var left = x + pad;
-            var panel = new Rect(x, y0, width, Height);
+            var panel = new Rect(x, y0, width, Plugin.SpawnCollapsed.Value ? UiStyle.TitleH : Height);
             OverlayHover.Mark(panel);   // clicks over the panel do not reach the game (PickingSystem.OverUI postfix)
-            var y = UiStyle.Panel(panel, "Spawn", "click an entry: it spawns at the crosshair");
+            var y = UiStyle.CollapsiblePanel(panel, "Spawn", Plugin.SpawnCollapsed, out var folded, "click an entry: it spawns at the crosshair");
+            if (folded) return;
 
             // ---- Owner ----
             UiStyle.Label(new Rect(left, y, 100f, UiStyle.Row), "Spawn for:", UiStyle.Dim);
@@ -82,7 +85,7 @@ namespace DOW4UnitTester.UI
             RefreshLists();
             const float searchLabelW = 64f;
             UiStyle.Label(new Rect(left, y, searchLabelW, UiStyle.Row), "Search", UiStyle.Dim);
-            var newSearch = GUI.TextField(new Rect(left + searchLabelW, y + 2f, inner - searchLabelW, UiStyle.Row - 4f), _search ?? "");
+            var newSearch = UiStyle.TextField(new Rect(left + searchLabelW, y + 2f, inner - searchLabelW, UiStyle.Row - 4f), _search ?? "");
             if (newSearch != _search) { _search = newSearch; _first = 0; }
             y += UiStyle.Row + UiStyle.Gap;
 
@@ -96,22 +99,34 @@ namespace DOW4UnitTester.UI
             {
                 var open = s == _open;
                 var hr = new Rect(left, y, inner, SectionHeaderH);
-                if (UiStyle.ToggleButton(hr, "", open) && !open) { _open = s; _first = 0; }
-                UiStyle.Label(new Rect(hr.x + 12f, hr.y, hr.width * 0.7f, hr.height), (open ? "v   " : ">   ") + SectionNames[s],
+                var ev = Event.current;
+                var hover = ev != null && hr.Contains(ev.mousePosition);
+                // Flat accordion bar (not a button): steel-blue, brighter + amber edge and underline when open.
+                UiStyle.Fill(hr, open ? UiStyle.SectionOpenBg : hover ? UiStyle.SectionHoverBg : UiStyle.SectionBg);
+                UiStyle.Fill(new Rect(hr.x, hr.y, 4f, hr.height), open ? UiStyle.Accent : UiStyle.SectionStripe);
+                if (open) UiStyle.Fill(new Rect(hr.x, hr.yMax - 2f, hr.width, 2f), UiStyle.Accent);
+                Icons.Chevron(new Rect(hr.x + 12f, hr.y + (hr.height - 18f) / 2f, 18f, 18f), open, open ? Color.white : UiStyle.Text);
+                UiStyle.Label(new Rect(hr.x + 36f, hr.y, hr.width * 0.7f, hr.height), SectionNames[s],
                     open ? Color.white : UiStyle.Text, UiStyle.FontNormal, TextAnchor.MiddleLeft, bold: true);
                 UiStyle.Label(new Rect(hr.x, hr.y, hr.width - 12f, hr.height), CountText(s), open ? Color.white : UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleRight);
-                y += headerStride;
+                if (ev != null && ev.type == EventType.MouseDown && ev.button == 0 && hover)
+                {
+                    if (!open) { _open = s; _first = 0; }
+                    ev.Use();
+                }
+                y += open ? SectionHeaderH : headerStride;   // the open list hangs directly under its header
                 if (!open) continue;
                 var listRect = new Rect(left, y, inner, listH);
                 UiStyle.Fill(listRect, UiStyle.GroupBg);
+                UiStyle.Outline(listRect, UiStyle.PanelBorder);
                 DrawList(listRect, _sections[s], s);
                 y += listH + positionLineH + 4f;
             }
 
             // ---- Footer: debug toggle + status ----
             var fy = panel.yMax - footerH + 8f;
-            UiStyle.Fill(new Rect(left, fy - 4f, inner, 1f), new Color(1f, 1f, 1f, 0.12f));
-            var showDebug = GUI.Toggle(new Rect(left, fy + 2f, inner, UiStyle.Row - 4f), _w.ShowDebugUnits, "  Show debug / TLS / deprecated entries");
+            UiStyle.Fill(new Rect(left, fy - 4f, inner, 1f), UiStyle.Divider);
+            var showDebug = UiStyle.Checkbox(new Rect(left, fy + 2f, inner, UiStyle.Row - 4f), _w.ShowDebugUnits, "Show debug / TLS / deprecated entries");
             if (showDebug != _w.ShowDebugUnits) { _w.ShowDebugUnits = showDebug; _first = 0; }
             fy += UiStyle.Row + UiStyle.Gap;
             var status = _w.Status ?? "";
@@ -148,7 +163,7 @@ namespace DOW4UnitTester.UI
             {
                 UiStyle.Label(new Rect(listRect.x + 12f, listRect.y + 12f, listRect.width - 24f, UiStyle.Row),
                     "Unit list not loaded yet (loads automatically once a battle runs).", UiStyle.Dim);
-                if (GUI.Button(new Rect(listRect.x + 12f, listRect.y + 12f + UiStyle.Row + UiStyle.Gap, 160f, UiStyle.Row), "Load units now"))
+                if (UiStyle.Button(new Rect(listRect.x + 12f, listRect.y + 12f + UiStyle.Row + UiStyle.Gap, 160f, UiStyle.Row), "Load units now", UiStyle.ButtonKind.Primary))
                     _w.RequestLoadUnits();
                 return;
             }
@@ -182,15 +197,18 @@ namespace DOW4UnitTester.UI
                 var r = new Rect(listRect.x + 2f, listRect.y + 2f + (i - _first) * RowStride, rowW, UiStyle.Row);
                 if (item.IsHeader)
                 {
-                    // Framed group header: tinted band with an accent bar on the left; no button, so clicks do nothing.
-                    UiStyle.Fill(r, UiStyle.TitleBg);
-                    UiStyle.Fill(new Rect(r.x, r.y, 4f, r.height), UiStyle.Accent);
-                    UiStyle.Fill(new Rect(r.x, r.yMax - 1f, r.width, 1f), new Color(UiStyle.Accent.r, UiStyle.Accent.g, UiStyle.Accent.b, 0.35f));
-                    UiStyle.Label(new Rect(r.x + 14f, r.y, nameW, r.height), Ellipsize(item.Name, nameW, 8f), UiStyle.Accent, UiStyle.FontNormal, TextAnchor.MiddleLeft, bold: true);
+                    // Group header: dim uppercase label with a short amber tick and a divider; no button, so clicks do nothing.
+                    UiStyle.Fill(new Rect(r.x + 4f, r.y + r.height / 2f - 5f, 3f, 10f), UiStyle.Accent);
+                    UiStyle.Fill(new Rect(r.x + 4f, r.yMax - 1f, r.width - 8f, 1f), UiStyle.Divider);
+                    UiStyle.Label(new Rect(r.x + 14f, r.y, nameW, r.height), Ellipsize(item.Name.ToUpperInvariant(), nameW, 8.2f), UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleLeft, bold: true);
                     UiStyle.Label(new Rect(r.x + nameW, r.y, r.width - nameW - 10f, r.height), Ellipsize(item.Id, r.width - nameW - 10f, 6.2f), UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleRight);
                     continue;
                 }
-                if (GUI.Button(r, ""))
+                // Flat row: subtle alternation, slate highlight + amber edge on hover; an invisible button takes the click.
+                var rowHover = UiStyle.Hover(r);
+                UiStyle.Fill(r, rowHover ? UiStyle.RowHover : (i % 2 == 1 ? UiStyle.RowAlt : new Color(0f, 0f, 0f, 0f)));
+                UiStyle.Fill(new Rect(r.x, r.y, 2f, r.height), rowHover ? UiStyle.Accent : new Color(0f, 0f, 0f, 0f));
+                if (UiStyle.InvisibleButton(r))
                 {
                     // The item comes from the tab, section and search drawn in this very frame and is captured by the queued spawn.
                     if (item.Structure != null) _w.RequestSpawnStructure(item.Structure);
@@ -202,7 +220,7 @@ namespace DOW4UnitTester.UI
                 var titleW = rowW * 0.44f;
                 const float costW = 150f;
                 var idX = r.x + titleW + costW;
-                UiStyle.Label(new Rect(r.x + 10f + indent, r.y, titleW - 14f - indent, r.height), Ellipsize(item.Name, titleW - 14f - indent, 7.6f), UiStyle.Text);
+                UiStyle.Label(new Rect(r.x + 10f + indent, r.y, titleW - 14f - indent, r.height), Ellipsize(item.Name, titleW - 14f - indent, 7.6f), rowHover ? Color.white : UiStyle.Text);
                 UiStyle.CostBadges(new Rect(r.x + titleW, r.y, costW - 6f, r.height),
                     item.Structure != null ? PriceTable.ForStructure(item.Structure.Identifier) : PriceTable.ForUnit(item.Id));
                 var idW = r.xMax - idX - 10f;
@@ -215,10 +233,10 @@ namespace DOW4UnitTester.UI
             var cx = listRect.xMax - ScrollColW - 2f;
             var upR = new Rect(cx, listRect.y + 2f, ScrollColW, UiStyle.Row);
             var downR = new Rect(cx, listRect.yMax - 2f - UiStyle.Row, ScrollColW, UiStyle.Row);
-            if (GUI.Button(upR, "^")) _first = Math.Max(0, _first - Math.Max(1, visible - 1));
-            if (GUI.Button(downR, "v")) _first = Math.Min(maxFirst, _first + Math.Max(1, visible - 1));
+            if (UiStyle.Button(upR, "^")) _first = Math.Max(0, _first - Math.Max(1, visible - 1));
+            if (UiStyle.Button(downR, "v")) _first = Math.Min(maxFirst, _first + Math.Max(1, visible - 1));
             var track = new Rect(cx + ScrollColW / 2f - 3f, upR.yMax + 6f, 6f, downR.y - upR.yMax - 12f);
-            UiStyle.Fill(track, new Color(1f, 1f, 1f, 0.08f));
+            UiStyle.Fill(track, UiStyle.Divider);
             var thumbH = Math.Max(24f, track.height * visible / items.Count);
             var thumbY = track.y + (track.height - thumbH) * _first / maxFirst;
             UiStyle.Fill(new Rect(track.x, thumbY, track.width, thumbH), UiStyle.Accent);

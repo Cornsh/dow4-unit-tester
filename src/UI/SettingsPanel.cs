@@ -16,19 +16,20 @@ namespace DOW4UnitTester.UI
 
         private readonly TesterWindow _w;
         private float _height = 640f;   // measured on the previous frame, so the background fits the content
-        internal float Height => _height;
+        internal float Height => Plugin.SettingsCollapsed.Value ? UiStyle.TitleH : _height;
 
         internal SettingsPanel(TesterWindow w) { _w = w; }
 
-        internal void Draw(float x, float y0)
+        internal void Draw(float x, float y0, float width = Width)
         {
             var pad = UiStyle.Pad;
-            var inner = Width - 2 * pad;
+            var inner = width - 2 * pad;
             var left = x + pad;
             var row = UiStyle.Row;
-            var panelRect = new Rect(x, y0, Width, _height);
+            var panelRect = new Rect(x, y0, width, Height);
             OverlayHover.Mark(panelRect);   // clicks over the panel do not reach the game (PickingSystem.OverUI postfix)
-            var y = UiStyle.Panel(panelRect, "Settings", $"{_w.ToggleKeyName} closes");
+            var y = UiStyle.CollapsiblePanel(panelRect, "Settings", Plugin.SettingsCollapsed, out var folded, $"{_w.ToggleKeyName} closes");
+            if (folded) return;   // _height keeps the last measured content height for unfolding
 
             var battle = GameBridge.IsBattleRunning;
             UiStyle.Label(new Rect(left, y, inner, 22f),
@@ -38,8 +39,12 @@ namespace DOW4UnitTester.UI
             // ---- View ----
             y = UiStyle.Header(left, y, inner, "View");
             var fogNow = VisionControl.FogEnabled;
-            var fogWanted = GUI.Toggle(new Rect(left, y + 2f, inner, row - 4f), fogNow, "  Fog of war");
+            var fogWanted = UiStyle.Checkbox(new Rect(left, y + 2f, inner, row - 4f), fogNow, "Fog of war");
             if (fogWanted != fogNow) _w.Enqueue(() => VisionControl.SetFog(fogWanted));
+            y += row + 4f;
+            var selNow = Plugin.ShowSelectionOverlay.Value;
+            var selWanted = UiStyle.Checkbox(new Rect(left, y + 2f, inner, row - 4f), selNow, "Selected-units panel");
+            if (selWanted != selNow) Plugin.ShowSelectionOverlay.Value = selWanted;
             y += row + 4f;
 
             var speeds = GameBridge.GetSpeeds();
@@ -69,7 +74,7 @@ namespace DOW4UnitTester.UI
             GUI.enabled = oldEnabled && battle && local > 0;
             UiStyle.Label(new Rect(left, y, inner, 22f), $"You control slot {SlotText(local)}", UiStyle.Dim, UiStyle.FontSmall);
             y += 22f;
-            if (GUI.Button(new Rect(left, y, inner, row), $"Control slot {SlotText(other)} instead"))
+            if (UiStyle.Button(new Rect(left, y, inner, row), $"Control slot {SlotText(other)} instead"))
                 _w.Enqueue(() => VisionControl.SwitchControl(other));
             GUI.enabled = oldEnabled;
             y += row + UiStyle.Gap;
@@ -84,12 +89,12 @@ namespace DOW4UnitTester.UI
             y += 22f + 4f;
             var rw = (inner - UiStyle.Gap * 2) / 3f;
             GUI.enabled = oldEnabled && battle && local > 0;
-            if (GUI.Button(new Rect(left, y, rw, row), "+9999 Req")) QueueResources(local, true, false);
-            if (GUI.Button(new Rect(left + rw + UiStyle.Gap, y, rw, row), "+9999 Power")) QueueResources(local, false, true);
-            if (GUI.Button(new Rect(left + 2 * (rw + UiStyle.Gap), y, rw, row), "+9999 Both")) QueueResources(local, true, true);
+            if (UiStyle.Button(new Rect(left, y, rw, row), "+9999 Req")) QueueResources(local, true, false);
+            if (UiStyle.Button(new Rect(left + rw + UiStyle.Gap, y, rw, row), "+9999 Power")) QueueResources(local, false, true);
+            if (UiStyle.Button(new Rect(left + 2 * (rw + UiStyle.Gap), y, rw, row), "+9999 Both")) QueueResources(local, true, true);
             GUI.enabled = oldEnabled;
             y += row + 4f;
-            var waaagh = GUI.Toggle(new Rect(left, y + 2f, inner - 90f, row - 4f), _w.FullWaaagh, "  Full Waaagh (keep topped up)");
+            var waaagh = UiStyle.Checkbox(new Rect(left, y + 2f, inner - 90f, row - 4f), _w.FullWaaagh, "Full Waaagh (keep topped up)");
             if (waaagh != _w.FullWaaagh) _w.FullWaaagh = waaagh;
             UiStyle.Label(new Rect(left + inner - 90f, y, 90f, row), "Orks only", UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleRight);
             y += row + UiStyle.GroupGap;
@@ -107,11 +112,11 @@ namespace DOW4UnitTester.UI
             // ---- Cleanup ----
             y = UiStyle.Header(left, y, inner, "Cleanup");
             GUI.enabled = oldEnabled && battle && _w.SlotA > 0;
-            if (GUI.Button(new Rect(left, y, inner, row), $"Remove all units  —  slot {SlotText(_w.SlotA)}"))
+            if (UiStyle.Button(new Rect(left, y, inner, row), $"Remove all units  —  slot {SlotText(_w.SlotA)}", UiStyle.ButtonKind.Danger))
                 _w.RequestKillAll(_w.SlotA);
             y += row + UiStyle.Gap;
             GUI.enabled = oldEnabled && battle && _w.SlotB > 0;
-            if (GUI.Button(new Rect(left, y, inner, row), $"Remove all units  —  slot {SlotText(_w.SlotB)}"))
+            if (UiStyle.Button(new Rect(left, y, inner, row), $"Remove all units  —  slot {SlotText(_w.SlotB)}", UiStyle.ButtonKind.Danger))
                 _w.RequestKillAll(_w.SlotB);
             GUI.enabled = oldEnabled;
             y += row + pad;
@@ -133,9 +138,9 @@ namespace DOW4UnitTester.UI
         /// <summary>Checkbox showing whether the skirmish AI of a slot is on; toggling queues Enable/Disable (sim thread).</summary>
         private void DrawAiToggle(Rect r, int slot)
         {
-            if (slot <= 0) { UiStyle.Label(r, "  AI slot ?", UiStyle.Dim); return; }
+            if (slot <= 0) { UiStyle.Label(new Rect(r.x + 28f, r.y, r.width - 28f, r.height), "AI slot ?", UiStyle.Dim); return; }
             var aiOn = !AiControl.IsDisabled(slot);
-            var wanted = GUI.Toggle(r, aiOn, $"  AI slot {slot}");
+            var wanted = UiStyle.Checkbox(r, aiOn, $"AI slot {slot}");
             if (wanted == aiOn) return;
             if (wanted) _w.Enqueue(() => AiControl.Enable(slot, KingArt.BattleLib.Config.OperatorConfigs.AIDifficulty.Easy));
             else _w.Enqueue(() => AiControl.Disable(slot));

@@ -27,7 +27,7 @@ namespace DOW4UnitTester.UI
         {
             get
             {
-                if (!GameBridge.IsTesterAllowed) return false;
+                if (!GameBridge.IsTesterAllowed || !Plugin.ShowSelectionOverlay.Value) return false;
                 if (SelectionBridge.Current.Units.Count > 0) return true;
                 return SelectionBridge.Status.Length > 0 && SelectionBridge.StatusAge < StatusHold;
             }
@@ -44,12 +44,15 @@ namespace DOW4UnitTester.UI
             var row = UiStyle.Row;
             var status = SelectionBridge.StatusAge < StatusHold ? SelectionBridge.Status : "";
             var height = UiStyle.TitleH + pad + (units.Count > 0 ? 24f + 6f + 2 * (row + 6f) : 0f) + (status.Length > 0 ? 22f : 0f) + pad - 6f;
+            if (Plugin.SelectionCollapsed.Value) height = UiStyle.TitleH;
             var rect = new Rect(x, y0, Width, height);
             LastHeight = height;
 
             OverlayHover.Mark(rect);
 
-            var y = UiStyle.Panel(rect, units.Count > 0 ? $"Selected: {SelectionBridge.Plural(units.Count)}" : "Selection");
+            var y = UiStyle.CollapsiblePanel(rect, units.Count > 0 ? $"Selected: {SelectionBridge.Plural(units.Count)}" : "Selection",
+                Plugin.SelectionCollapsed, out var folded);
+            if (folded) return;
             if (units.Count > 0)
             {
                 UiStyle.Label(new Rect(left, y, inner, 24f), Summary(units, inner), UiStyle.Dim, UiStyle.FontSmall);
@@ -63,9 +66,9 @@ namespace DOW4UnitTester.UI
                 foreach (var u in units) anyVet |= u.HasVeterancy;
                 var oldEnabled = GUI.enabled;
                 GUI.enabled = oldEnabled && anyVet;
-                if (GUI.Button(new Rect(bx, y + 1f, 32f, row - 2f), "-")) _w.Enqueue(() => SelectionBridge.ChangeVeterancy(ids, -1));
+                if (UiStyle.Button(new Rect(bx, y + 1f, 32f, row - 2f), "-")) _w.Enqueue(() => SelectionBridge.ChangeVeterancy(ids, -1));
                 UiStyle.Label(new Rect(bx + 32f, y, 56f, row), LevelText(units), UiStyle.Text, UiStyle.FontNormal, TextAnchor.MiddleCenter, bold: true);
-                if (GUI.Button(new Rect(bx + 88f, y + 1f, 32f, row - 2f), "+")) _w.Enqueue(() => SelectionBridge.ChangeVeterancy(ids, +1));
+                if (UiStyle.Button(new Rect(bx + 88f, y + 1f, 32f, row - 2f), "+")) _w.Enqueue(() => SelectionBridge.ChangeVeterancy(ids, +1));
                 GUI.enabled = oldEnabled;
                 y += row + 6f;
 
@@ -75,7 +78,7 @@ namespace DOW4UnitTester.UI
                 var slotA = _w.SlotA;
                 var slotB = _w.SlotB;
                 GUI.enabled = oldEnabled && slotA > 0 && slotB > 0;
-                if (GUI.Button(swapR, SwapLabel(units))) _w.Enqueue(() => SelectionBridge.SwapOwner(ids, slotA, slotB));
+                if (UiStyle.Button(swapR, SwapLabel(units))) _w.Enqueue(() => SelectionBridge.SwapOwner(ids, slotA, slotB));
                 GUI.enabled = oldEnabled;
                 if (DeleteButton(delR)) _w.Enqueue(() => SelectionBridge.Delete(ids));
                 y += row + 6f;
@@ -84,16 +87,11 @@ namespace DOW4UnitTester.UI
                 UiStyle.Label(new Rect(left, y, inner, 22f), status, UiStyle.Ok, UiStyle.FontSmall);
         }
 
-        /// <summary>Red-tinted button with a bin icon made of solid fills (lid, handle, body with three slots).</summary>
+        /// <summary>Danger button with a bin icon made of solid fills (lid, handle, body with three slots).</summary>
         private static bool DeleteButton(Rect r)
         {
-            var oldBg = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(1f, 0.35f, 0.30f, 1f);
-            bool clicked;
-            try { clicked = GUI.Button(r, ""); }
-            finally { GUI.backgroundColor = oldBg; }
-
-            var c = new Color(1f, 0.92f, 0.90f, 1f);
+            var clicked = UiStyle.Button(r, "", UiStyle.ButtonKind.Danger);
+            var c = UiStyle.Hover(r) ? Color.white : UiStyle.DangerText;
             var cx = r.x + r.width / 2f;
             var top = r.y + 6f;
             UiStyle.Fill(new Rect(cx - 3f, top, 6f, 2f), c);            // handle

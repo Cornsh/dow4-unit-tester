@@ -49,6 +49,37 @@ namespace DOW4UnitTester.UI
         private readonly SidePanel _sidePanel;
         private readonly ArmyPanel _armyPanel;
         private float _spawnPanelX;
+        private const float MinColumnWidth = 380f;
+        private const float BottomMargin = 48f;   // keeps the last title bar clear of a taskbar in borderless-window mode
+        private int _drag;   // 0 none, 1 column width (left edge), 2 spawn height (bottom edge)
+        private float _dragValue;   // live size while dragging; written to the config (and disk) only on release
+
+        /// <summary>
+        /// Drag the column's left edge (width, right edge fixed) or the Spawn panel's bottom edge (height). Sizes are saved
+        /// to UI.ColumnWidth / UI.SpawnHeight when the mouse is released.
+        /// </summary>
+        private void HandleResize(Rect widthGrip, Rect heightGrip, float right, float top, float maxW, float maxH)
+        {
+            var e = Event.current;
+            if (e == null) return;
+            if (e.type == EventType.MouseDown && e.button == 0)
+            {
+                if (widthGrip.Contains(e.mousePosition)) { _drag = 1; _dragValue = right - widthGrip.center.x; e.Use(); }
+                else if (heightGrip.width > 0f && heightGrip.Contains(e.mousePosition)) { _drag = 2; _dragValue = heightGrip.center.y - top; e.Use(); }
+            }
+            else if (_drag != 0 && e.type == EventType.MouseDrag)
+            {
+                if (_drag == 1) _dragValue = Math.Clamp(right - e.mousePosition.x, MinColumnWidth, maxW);
+                else _dragValue = Math.Clamp(e.mousePosition.y - top, SpawnPanel.MinHeight, Math.Max(SpawnPanel.MinHeight, maxH));
+                e.Use();
+            }
+            else if (_drag != 0 && (e.type == EventType.MouseUp || e.rawType == EventType.MouseUp))
+            {
+                if (_drag == 1) Plugin.ColumnWidth.Value = _dragValue; else Plugin.SpawnHeight.Value = _dragValue;
+                _drag = 0;
+                e.Use();
+            }
+        }
         private readonly Dictionary<string, UnitEntry> _unitById = new Dictionary<string, UnitEntry>(StringComparer.Ordinal);
         // Game input is no longer disabled while the window is open. IInputService.DisableLogic() is used only while our
         // search field has keyboard focus (so typing does not trigger game hotkeys), or, as a fallback when the
@@ -60,6 +91,7 @@ namespace DOW4UnitTester.UI
 
         private TesterWindow()
         {
+            Bootstrap.WindowCreated = true;
             if (!Enum.TryParse(Plugin.ToggleKey.Value, true, out _toggleKey))
             {
                 Plugin.Logger.LogWarning($"Invalid ToggleKey '{Plugin.ToggleKey.Value}', using F9.");
@@ -252,9 +284,10 @@ namespace DOW4UnitTester.UI
             if (GameBridge.IsBattleRunning && GameBridge.IsMultiplayerGame) { OverlayHover.Clear(); return; }
             TrackTextFocus();
             var showOverlay = _selectionOverlay.ShouldShow;
-            var showSide = SidePanel.ShouldShow;
-            var showArmy = ArmyPanel.ShouldShow;
-            if (!_visible && !showOverlay && !showSide && !showArmy) { OverlayHover.Clear(); return; }
+            var showSide = SidePanel.ShouldShow && (_visible || Plugin.SidePanelAlwaysVisible.Value);
+            var showArmy = ArmyPanel.ShouldShow && (_visible || Plugin.ArmyValueAlwaysVisible.Value);
+            var showBar = Plugin.ShowToggleBar.Value && GameBridge.IsTesterAllowed;
+            if (!_visible && !showOverlay && !showSide && !showArmy && !showBar) { OverlayHover.Clear(); return; }
 
             // Crosshair first, in raw screen pixels: it marks the exact pixel the spawn ray goes through.
             if (_visible) Crosshair.Draw();
@@ -268,51 +301,73 @@ namespace DOW4UnitTester.UI
             try
             {
                 var logicalW = Screen.width / scale;
-                var settingsX = logicalW - UiStyle.RightMargin - SettingsPanel.Width;
+                // Tester window: Spawn, Settings and Army value stacked in one right-aligned column without gaps (an
+                // accordion: opening one folds the others). Its width keeps the crosshair and the side/selection column
+                // to its left clear of each other on narrower screens (e.g. 16:9).
+                var colW = Math.Clamp(logicalW - UiStyle.RightMargin - (logicalW / 2f + 60f) - UiStyle.PanelGap - SelectionOverlay.Width,
+                    SpawnPanel.MinWidth, SpawnPanel.MaxWidth);
+                var maxColW = Math.Max(MinColumnWidth, logicalW - UiStyle.RightMargin - SelectionOverlay.Width - 2 * UiStyle.PanelGap);
+                var wantW = _drag == 1 ? _dragValue : Plugin.ColumnWidth.Value;
+                if (wantW > 0f) colW = Math.Clamp(wantW, MinColumnWidth, maxColW);
+                var colX = logicalW - UiStyle.RightMargin - colW;
+                _spawnPanelX = colX;
+                var cy = UiStyle.Top;
+                // Top row (same place whether the tester is open or closed): UT icon at the right edge, the "Playing" panel
+                // directly left of it. Fixed height so folding "Playing" never moves the column below.
+                const float topRowH = 42f;
+                var iconW = showBar ? 36f + UiStyle.Gap : 0f;
+                if (showSide) _sidePanel.Draw(logicalW - UiStyle.RightMargin - iconW - SidePanel.Width, cy);
+                if (showBar)
+                {
+                    // Small always-visible toggle icon in the top-right corner (same as the toggle key); highlighted while
+                    // the tester is open. The tester column starts below it.
+                    const float icon = 36f;
+                    var r = new Rect(logicalW - UiStyle.RightMargin - icon, cy, icon, icon);
+                    OverlayHover.Mark(r);
+                    if (UiStyle.ToggleButton(r, "UT", _visible))
+                    {
+                        _visible = !_visible;
+                        if (!_visible) _textFocus = false;
+                    }
+                }
+                if (showBar || showSide) cy += topRowH + UiStyle.Gap;
                 if (_visible)
                 {
-                    // The Spawn panel shrinks on narrower screens (e.g. 16:9) so it never covers the crosshair.
-                    var spawnW = Math.Clamp(settingsX - UiStyle.PanelGap - (logicalW / 2f + 60f), SpawnPanel.MinWidth, SpawnPanel.MaxWidth);
-                    var spawnX = settingsX - UiStyle.PanelGap - spawnW;
-                    _spawnPanelX = spawnX;
-                    _spawnPanel.Draw(spawnX, UiStyle.Top, spawnW);
-                    _settingsPanel.Draw(settingsX, UiStyle.Top);
+                    // Resize handles are handled before the panels so their edge strips win over title-bar clicks.
+                    var spawnOpen = !Plugin.SpawnCollapsed.Value;
+                    var maxSpawnH = 1080f - cy - 2 * UiStyle.TitleH - BottomMargin;
+                    SpawnPanel.Height = Math.Clamp(_drag == 2 ? _dragValue : Plugin.SpawnHeight.Value, SpawnPanel.MinHeight, Math.Max(SpawnPanel.MinHeight, maxSpawnH));
+                    var colBottom = cy + (spawnOpen ? SpawnPanel.Height : UiStyle.TitleH) + _settingsPanel.Height + (showArmy ? _armyPanel.LastHeight : 0f);
+                    var widthGrip = new Rect(colX - 5f, cy, 10f, colBottom - cy);
+                    var heightGrip = new Rect(colX, cy + SpawnPanel.Height - 5f, colW, 10f);
+                    HandleResize(widthGrip, spawnOpen ? heightGrip : Rect.zero, colX + colW, cy, maxColW, maxSpawnH);
+
+                    _spawnPanel.Draw(colX, cy, colW);
+                    cy += Plugin.SpawnCollapsed.Value ? UiStyle.TitleH : SpawnPanel.Height;
+                    _settingsPanel.Draw(colX, cy, colW);
+                    cy += _settingsPanel.Height;
+                    if (showArmy) _armyPanel.Draw(colX, cy, colW);
+
+                    // Grip feedback: amber line while hovered or dragging.
+                    OverlayHover.Mark(widthGrip);
+                    UiStyle.Fill(new Rect(colX - 1f, widthGrip.y, 3f, widthGrip.height),
+                        _drag == 1 || UiStyle.Hover(widthGrip) ? UiStyle.Accent : Color.clear);
+                    UiStyle.Fill(new Rect(colX, heightGrip.y + 4f, colW, 3f),
+                        spawnOpen && (_drag == 2 || UiStyle.Hover(heightGrip)) ? UiStyle.Accent : Color.clear);
                 }
 
-                // Always-on panels, right-aligned: F9 closed at the top-right below the game's corner HUD; F9 open below the
-                // Settings panel (never overlapping it). Side switcher first, selection overlay directly below it.
-                var ox = logicalW - UiStyle.RightMargin - SelectionOverlay.Width;
-                var oy = _visible ? UiStyle.Top + _settingsPanel.Height + UiStyle.PanelGap : 80f;
-                var needed = (showSide ? SidePanel.Height + UiStyle.Gap : 0f) + (showOverlay ? _selectionOverlay.LastHeight : 0f);
-                var leftOfSpawn = false;
-                if (_visible && oy + needed > 1080f - 8f)
-                {
-                    // Not enough room under the Settings panel: top-aligned just left of the Spawn panel instead.
-                    ox = _spawnPanelX - UiStyle.PanelGap - SelectionOverlay.Width;
-                    oy = UiStyle.Top;
-                    leftOfSpawn = true;
-                }
-                if (showSide)
-                {
-                    _sidePanel.Draw(ox, oy);
-                    oy += SidePanel.Height + UiStyle.Gap;
-                }
+                // Selection overlay below the top row: tester open, left of the column; closed, at the right edge.
+                var ox = _visible ? colX - UiStyle.PanelGap - SelectionOverlay.Width : logicalW - UiStyle.RightMargin - SelectionOverlay.Width;
+                var oy = cy;
                 if (showOverlay)
                 {
                     _selectionOverlay.Draw(ox, oy);
                     oy += _selectionOverlay.LastHeight + UiStyle.Gap;
                 }
 
-                // Army value: F9 closed, top-right just left of the side/selection column; F9 open, left of the Spawn panel
-                // (below the side/selection panels if those moved there too).
-                if (showArmy)
-                {
-                    float ax, ay;
-                    if (!_visible) { ax = ox - UiStyle.PanelGap - ArmyPanel.Width; ay = 80f; }
-                    else if (leftOfSpawn) { ax = _spawnPanelX - UiStyle.PanelGap - ArmyPanel.Width; ay = oy + UiStyle.Gap; }
-                    else { ax = _spawnPanelX - UiStyle.PanelGap - ArmyPanel.Width; ay = UiStyle.Top; }
-                    _armyPanel.Draw(ax, ay);
-                }
+                // Army value with the window closed (only when UI.ArmyValueAlwaysVisible): left of the side/selection column.
+                if (showArmy && !_visible)
+                    _armyPanel.Draw(ox - UiStyle.PanelGap - ArmyPanel.Width, cy);
             }
             finally
             {
@@ -380,6 +435,25 @@ namespace DOW4UnitTester.UI
             {
                 _textFocus = false;
                 Plugin.Logger.LogWarning($"Text focus tracking failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Called by Bootstrap.Stop after the hooks are removed (hot reload / unload): re-enables game input and restores
+        /// RTSCameraInputMode.DisableZoom if this window had changed them, since no further Update will undo it.
+        /// </summary>
+        internal void ReleaseGameState()
+        {
+            if (_logicDisabled)
+            {
+                _logicDisabled = false;
+                SetGameInput(true);
+            }
+            if (_zoomBlocked)
+            {
+                try { KingArt.Input.InputModes.RTSCameraInputMode.DisableZoom = _zoomWasDisabled; }
+                catch (Exception ex) { Plugin.Logger.LogWarning($"RTSCameraInputMode.DisableZoom restore failed: {ex.Message}"); }
+                _zoomBlocked = false;
             }
         }
 

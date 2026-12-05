@@ -8,6 +8,7 @@ Features:
 - Selected-units overlay: change veterancy, move units to the other side, delete them.
 - Live army value per side, including upgrades.
 - Resources, fog of war, game speed.
+- Small always-visible toggle button; Spawn, Settings and Army value as a resizable, collapsible accordion; panels hide when the tester is closed.
 
 Toggle in game: **Ctrl+F9** (offline skirmish only; the plugin switches itself off in multiplayer).
 

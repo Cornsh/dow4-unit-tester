@@ -17,20 +17,22 @@ namespace DOW4UnitTester.UI
 
         private readonly TesterWindow _w;
         private bool _details;
-        internal float LastHeight { get; private set; } = 140f;
+        private float _measured = 140f;   // content height measured on the previous frame
+        internal float LastHeight => Plugin.ArmyCollapsed.Value ? UiStyle.TitleH : _measured;
 
         internal ArmyPanel(TesterWindow w) { _w = w; }
 
         internal static bool ShouldShow => GameBridge.IsTesterAllowed;
 
-        internal void Draw(float x, float y0)
+        internal void Draw(float x, float y0, float width = Width)
         {
-            var rect = new Rect(x, y0, Width, LastHeight);
+            var rect = new Rect(x, y0, width, LastHeight);
             OverlayHover.Mark(rect);
-            var y = UiStyle.Panel(rect, "Army value");
+            var y = UiStyle.CollapsiblePanel(rect, "Army value", Plugin.ArmyCollapsed, out var folded);
+            if (folded) return;
             var pad = UiStyle.Pad;
             var left = x + pad;
-            var inner = Width - 2 * pad;
+            var inner = width - 2 * pad;
             const float colUnits = 50f, colPow = 70f, colReq = 80f;
             var xUnits = left + inner - colUnits;
             var xPow = xUnits - colPow;
@@ -76,7 +78,7 @@ namespace DOW4UnitTester.UI
             }
 
             y += 4f;
-            if (GUI.Button(new Rect(left, y, 130f, 26f), _details ? "hide details" : "show details")) _details = !_details;
+            if (UiStyle.Button(new Rect(left, y, 130f, 26f), _details ? "hide details" : "show details", UiStyle.ButtonKind.Ghost, UiStyle.FontSmall)) _details = !_details;
             if (!PriceTable.Built) UiStyle.Label(new Rect(left + 140f, y, inner - 140f, 26f), "prices loading…", UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleRight);
             y += 26f + 6f;
 
@@ -109,7 +111,7 @@ namespace DOW4UnitTester.UI
                     y += 6f;
                 }
             }
-            LastHeight = y + pad - 6f - y0;
+            _measured = y + pad - 6f - y0;
         }
     }
 }
