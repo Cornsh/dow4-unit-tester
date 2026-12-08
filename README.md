@@ -3,12 +3,12 @@
 Source code of the **DOW4 Unit Tester**, a BepInEx 6 IL2CPP plugin for *Warhammer 40,000: Dawn of War IV*: an in-game unit tester for offline skirmish, in the style of the StarCraft II Unit Tester. The released mod is on Nexus Mods.
 
 Features:
-- Spawn any unit or structure at the screen centre, for your side or the enemy. One tab per faction; skirmish units are grouped by the building that produces them.
-- Switch sides, and turn the AI on or off per slot.
-- Selected-units overlay: change veterancy, move units to the other side, delete them.
+- Spawn any unit or structure at the screen centre, for your side or (SPAWN ENEMY) the opponent. One tab per faction; skirmish units are grouped by the building that produces them, structures by role (Headquarters, Production, Defences, ...).
+- Switch sides (SWAP SIDES button or Ctrl+F10), and turn the AI on or off per slot.
+- Selected-units panel, also for a selected enemy squad: change veterancy, install upgrades (free and instant), move units to the other side, delete them.
 - Live army value per side, including upgrades.
-- Resources, fog of war, game speed.
-- Small always-visible toggle button; Spawn, Settings and Army value as a resizable, collapsible accordion; panels hide when the tester is closed.
+- Resources, fog of war, game speed 0.5x to 10x.
+- Small always-visible toggle button; Army value, Spawn and Settings as horizontal tabs in a resizable column; panels hide when the tester is closed.
 
 Toggle in game: **Ctrl+F9** (offline skirmish only; the plugin switches itself off in multiplayer).
 

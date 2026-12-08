@@ -55,10 +55,7 @@ namespace DOW4UnitTester.UI
             var oldEnabled = GUI.enabled;
             GUI.enabled = oldEnabled && local > 0 && other > 0 && other != local;
             if (UiStyle.Button(new Rect(inner.xMax - btnW, inner.y, btnW, inner.height), $"Control slot {(other > 0 ? other.ToString() : "?")}"))
-                _w.Enqueue(() =>
-                {
-                    _w.Status = VisionControl.SwitchControl(other) ? $"Now controlling slot {other}" : $"Switch to slot {other} failed (see log).";
-                });
+                _w.SwapSides();
             GUI.enabled = oldEnabled;
         }
     }

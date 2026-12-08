@@ -8,7 +8,8 @@ namespace DOW4UnitTester.UI
 {
     /// <summary>
     /// Small panel for the current in-game selection, independent of the Ctrl+F9 window: "Selected: N units", a summary of
-    /// titles, Veterancy [-] L [+], then an owner button labelled by what it does ("Give to enemy" / "Take over" / "Swap sides") and a delete (bin) button. Shown while a battle runs and the
+    /// titles, Veterancy [-] L [+], then an owner button labelled by what it does ("Give to enemy" / "Take over" / "Swap sides") and a delete (bin) button,
+    /// then an "Upgrades" section (options of the first selected unit with upgrade slots, "Free &amp; instant" toggle). Shown while a battle runs and the
     /// selection contains at least one unit (and for a few seconds after an action, to show its status line).
     /// Reads only SelectionBridge.Current (filled on the sim thread); every action is queued.
     /// Its rect is marked in OverlayHover, which feeds the PickingSystem.OverUI postfix (Hooks), so clicks on the panel do not reach the game.
@@ -43,7 +44,9 @@ namespace DOW4UnitTester.UI
             var left = x + pad;
             var row = UiStyle.Row;
             var status = SelectionBridge.StatusAge < StatusHold ? SelectionBridge.Status : "";
-            var height = UiStyle.TitleH + pad + (units.Count > 0 ? 24f + 6f + 2 * (row + 6f) : 0f) + (status.Length > 0 ? 22f : 0f) + pad - 6f;
+            var upgradeSource = UpgradeSource(units);
+            var height = UiStyle.TitleH + pad + (units.Count > 0 ? 24f + 6f + 2 * (row + 6f) : 0f) + UpgradesHeight(upgradeSource)
+                         + (status.Length > 0 ? 22f : 0f) + pad - 6f;
             if (Plugin.SelectionCollapsed.Value) height = UiStyle.TitleH;
             var rect = new Rect(x, y0, Width, height);
             LastHeight = height;
@@ -82,9 +85,103 @@ namespace DOW4UnitTester.UI
                 GUI.enabled = oldEnabled;
                 if (DeleteButton(delR)) _w.Enqueue(() => SelectionBridge.Delete(ids));
                 y += row + 6f;
+
+                if (upgradeSource != null) y = DrawUpgrades(left, y, inner, units, upgradeSource);
             }
             if (status.Length > 0)
                 UiStyle.Label(new Rect(left, y, inner, 22f), status, UiStyle.Ok, UiStyle.FontSmall);
+        }
+
+        // ---- Upgrades ----
+        //
+        // Multi-select: the list shows the options of the FIRST selected unit that has upgrade slots; a click installs that option
+        // (by identifier) on every selected unit that offers it, each in its own owner's battle slot (UpgradeBridge.Install).
+        // States: installed = amber (selected style), available = normal button, locked/conditions not met = dim (Ghost while
+        // "Free & instant" is on, so it can still be forced; disabled otherwise). "1/4" = installed in 1 of 4 member slots.
+        // Stable IMGUI IDs: the section is drawn after every other control of the panel; pass 1 draws all buttons, pass 2 the
+        // labels and cost badges (whose fill count varies with the price), so no button ID depends on price data.
+
+        private const float UpgBtnH = 38f;
+        private const float UpgGap = 4f;
+        private const int UpgCols = 2;
+
+        private static SelectionBridge.UnitInfo UpgradeSource(List<SelectionBridge.UnitInfo> units)
+        {
+            foreach (var u in units) if (u.Upgrades != null && u.Upgrades.Count > 0) return u;
+            return null;
+        }
+
+        private static float UpgradesHeight(SelectionBridge.UnitInfo source)
+        {
+            if (source == null) return 0f;
+            var rows = (source.Upgrades.Count + UpgCols - 1) / UpgCols;
+            return UiStyle.Row + rows * (UpgBtnH + UpgGap) + 6f;
+        }
+
+        private float DrawUpgrades(float left, float y, float inner, List<SelectionBridge.UnitInfo> units, SelectionBridge.UnitInfo source)
+        {
+            var row = UiStyle.Row;
+            var title = units.Count > 1 ? $"Upgrades: {_w.TitleFor(source.Identifier)}" : "Upgrades";
+            const float toggleW = 136f;
+            UiStyle.Label(new Rect(left, y, inner - toggleW - UiStyle.Gap, row), Ellipsize(title, inner - toggleW - UiStyle.Gap), UiStyle.Accent, UiStyle.FontSmall, bold: true);
+            var free = UiStyle.Checkbox(new Rect(left + inner - toggleW, y, toggleW, row), UpgradeBridge.FreeInstant, "Free & instant");
+            if (free != UpgradeBridge.FreeInstant)
+            {
+                UpgradeBridge.FreeInstant = free;
+                Plugin.Logger.LogInfo($"Upgrades: Free & instant {(free ? "ON (UpgradeSystem.StartInstantUpgrade)" : "OFF (Game.StartUpgrade, paid by the owner)")}");
+            }
+            y += row;
+
+            var options = source.Upgrades;
+            var w = (inner - (UpgCols - 1) * UiStyle.Gap) / UpgCols;
+            var oldEnabled = GUI.enabled;
+            // Pass 1: buttons (fixed control count per option).
+            for (var i = 0; i < options.Count; i++)
+            {
+                var o = options[i];
+                var r = OptionRect(left, y, w, i);
+                var installed = o.InstalledCount > 0 && !o.Upgrading && o.FullyInstalled;
+                var locked = !o.Available && o.InstalledCount == 0 && !o.Upgrading;
+                bool clicked;
+                if (installed) clicked = UiStyle.ToggleButton(r, "", true);
+                else if (locked)
+                {
+                    GUI.enabled = oldEnabled && free;
+                    clicked = UiStyle.Button(r, "", UiStyle.ButtonKind.Ghost);
+                    GUI.enabled = oldEnabled;
+                }
+                else clicked = UiStyle.Button(r, "");
+                if (!clicked) continue;
+                if (installed) { SelectionBridge.Status = $"{UpgradeBridge.DisplayName(o.Identifier)} is already installed"; continue; }
+                var ident = o.Identifier;
+                var snapshot = new List<SelectionBridge.UnitInfo>(units);
+                var useInstant = free;
+                _w.Enqueue(() => UpgradeBridge.Install(snapshot, ident, useInstant));
+            }
+            // Pass 2: names, state suffix and cost badges.
+            for (var i = 0; i < options.Count; i++)
+            {
+                var o = options[i];
+                var r = OptionRect(left, y, w, i);
+                var installed = o.InstalledCount > 0 && !o.Upgrading && o.FullyInstalled;
+                var locked = !o.Available && o.InstalledCount == 0 && !o.Upgrading;
+                var color = installed ? UiStyle.Ink : locked ? (free ? UiStyle.Dim : new Color(UiStyle.Dim.r, UiStyle.Dim.g, UiStyle.Dim.b, 0.55f)) : UiStyle.Text;
+                var suffix = o.Upgrading ? " ..." : o.SlotCount > 1 ? $" {o.InstalledCount}/{o.SlotCount}" : "";
+                var name = Ellipsize(UpgradeBridge.DisplayName(o.Identifier), r.width - 12f - suffix.Length * 7f) + suffix;
+                UiStyle.Label(new Rect(r.x + 6f, r.y + 1f, r.width - 10f, 19f), name, color, UiStyle.FontSmall, bold: installed);
+                UiStyle.CostBadges(new Rect(r.x + 6f, r.y + 19f, r.width - 10f, 17f), o.Price);
+            }
+            var rows = (options.Count + UpgCols - 1) / UpgCols;
+            return y + rows * (UpgBtnH + UpgGap) + 6f;
+        }
+
+        private static Rect OptionRect(float left, float y, float w, int i)
+            => new Rect(left + (i % UpgCols) * (w + UiStyle.Gap), y + (i / UpgCols) * (UpgBtnH + UpgGap), w, UpgBtnH);
+
+        private static string Ellipsize(string text, float width)
+        {
+            var max = Math.Max(4, (int)(width / 6.4f));
+            return text.Length <= max ? text : text.Substring(0, max - 1).TrimEnd() + "…";
         }
 
         /// <summary>Danger button with a bin icon made of solid fills (lid, handle, body with three slots).</summary>

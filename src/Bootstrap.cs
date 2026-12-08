@@ -83,6 +83,8 @@ namespace DOW4UnitTester
             Plugin.ToggleModifier = config.Bind("General", "ToggleModifier", "Ctrl",
                 "Modifier that must be held with ToggleKey: None, Ctrl, Alt or Shift. Default Ctrl, because plain F9 is the game's quick-load key.");
             Plugin.ToggleModifierName = NormalizeModifier(Plugin.ToggleModifier.Value);
+            Plugin.SwapSidesKey = config.Bind("General", "SwapSidesKey", "F10",
+                "UnityEngine.InputSystem key name that switches control to the other test side (same as the SWAP SIDES button), held together with ToggleModifier. Empty = no hotkey.");
             Plugin.DisableEnemyAiOnStart = config.Bind("General", "DisableEnemyAiOnStart", true,
                 "Switch off the skirmish AI of slot B (local slot + 1) once when a battle is first detected, so manually controlled enemy units are not overridden by the AI.");
             Plugin.ArmyValueAlwaysVisible = config.Bind("UI", "ArmyValueAlwaysVisible", false,
@@ -101,6 +103,8 @@ namespace DOW4UnitTester
                 "Always-visible 'Unit Tester' bar at the top right during a battle; clicking it opens/closes the tester window (same as the toggle key).");
             Plugin.ShowSelectionOverlay = config.Bind("UI", "ShowSelectionOverlay", true,
                 "Show the selected-units panel (veterancy, switch side, delete) when units are selected. Also a checkbox in Settings > View.");
+            Plugin.SpawnSectionsHorizontal = config.Bind("UI", "SpawnSectionsHorizontal", true,
+                "Spawn panel: Structures / Skirmish units / Game units as horizontal tabs (true) or as a vertical accordion (false). Also a checkbox in Settings > View.");
             Plugin.ExclusivePanels = config.Bind("UI", "ExclusivePanels", true,
                 "Accordion: opening Spawn, Settings or Army value folds the other two. false = fold each panel independently.");
             if (Plugin.ExclusivePanels.Value && !Plugin.SpawnCollapsed.Value) UI.UiStyle.FoldOthersInGroup(Plugin.SpawnCollapsed);

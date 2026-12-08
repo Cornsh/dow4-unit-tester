@@ -17,6 +17,9 @@ namespace DOW4UnitTester.Integration
         public bool Hidden;   // DisplayFolder Debug / TheLastStand / Test / Deprecated: shown only with "show debug units"
         public string LocalizedName;
         public string Title => !string.IsNullOrEmpty(LocalizedName) ? LocalizedName : !string.IsNullOrEmpty(DisplayName) ? DisplayName : Identifier;
+        public bool Buildable;      // reached by the Skirmish production walk, or an upgrade stage / variant of such a structure
+        public string Group;        // list heading (Headquarters, Production, Defences, Economy & support, Not buildable)
+        public int GroupRank;       // heading order
     }
 
     internal sealed class SkirmishUnit
@@ -149,6 +152,7 @@ namespace DOW4UnitTester.Integration
                     // order (UnitBuildOptionData has no explicit order/slot/index member in the interop).
                     skirmish[faction] = walker.Distinct;
                     groups[faction] = Group(walker.Result, structureById, unitById, walker.StructureOrder);
+                    ClassifyStructures(structures[faction], walker.StructureOrder, groups[faction]);
                     report.AppendLine();
                     report.AppendLine($"== {faction}: {walker.Distinct.Count} distinct skirmish units, {walker.Result.Count} producer links ({walker.StructuresVisited} structures visited, {walker.Dropped} dropped by folder) ==");
                     report.AppendLine("  # localized | internal | identifier");
@@ -159,7 +163,7 @@ namespace DOW4UnitTester.Integration
                             report.AppendLine($"    unit  {su.Unit.LocalizedName ?? "-"} | {su.Unit.DisplayName} | {su.Unit.Identifier}{(su.Reserve ? "  (reserve)" : "")}");
                     }
                     report.AppendLine($"-- {faction}: {structures[faction].Count} structures --");
-                    foreach (var s in structures[faction]) report.AppendLine($"  structure  {s.LocalizedName ?? "-"} | {s.DisplayName} | {s.Identifier}{(s.Hidden ? "  (hidden folder)" : "")}");
+                    foreach (var s in structures[faction]) report.AppendLine($"  structure  {s.LocalizedName ?? "-"} | {s.DisplayName} | {s.Identifier}{(s.Hidden ? "  (hidden folder)" : "")}  [{s.Group}]");
                     Plugin.Logger.LogInfo($"Catalogue {faction}: {walker.Distinct.Count} skirmish units ({walker.Result.Count} producer links), {structures[faction].Count} structures");
                 }
             }
@@ -280,6 +284,58 @@ namespace DOW4UnitTester.Integration
                     catch (Exception ex) { Plugin.Logger.LogWarning($"Catalogue: option {i} of '{owner}' failed: {ex.Message}"); }
                 }
             }
+        }
+
+        /// <summary>
+        /// Headings for the structure list. Buildable = visited by the production walk (construction options of the faction,
+        /// builder units' StructureBuildOptionData, HQ), plus HEURISTICS on identifiers bdg_&lt;faction&gt;_&lt;kind&gt;[_variant]_s&lt;N&gt;:
+        /// another stage (_s2, _s3 ...) of a buildable structure, or another variant of the same kind (turret weapons).
+        /// Kind: hq -> Headquarters; unit producers -> Production; turret/shield/gun -> Defences; else Economy &amp; support;
+        /// listening posts / power nodes -> Capture points; the rest -> Other.
+        /// </summary>
+        private static void ClassifyStructures(List<StructureEntry> list, Dictionary<string, int> walked, List<SkirmishGroup> producers)
+        {
+            var producerIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var g in producers) if (g.IsStructure && g.ProducerId != null) producerIds.Add(g.ProducerId);
+            var buildableStems = new HashSet<string>(StringComparer.Ordinal);
+            var buildableKinds = new HashSet<string>(StringComparer.Ordinal);
+            var producerStems = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in walked.Keys)
+            {
+                buildableStems.Add(Stem(id));
+                var k = Kind(id);
+                if (k != null && (k.StartsWith("turret", StringComparison.Ordinal) || k.StartsWith("shield", StringComparison.Ordinal))) buildableKinds.Add(k);
+            }
+            foreach (var id in producerIds) producerStems.Add(Stem(id));
+            foreach (var s in list)
+            {
+                var id = s.Identifier ?? "";
+                var kind = Kind(id) ?? "";
+                s.Buildable = !s.Hidden && (walked.ContainsKey(id) || buildableStems.Contains(Stem(id)) || buildableKinds.Contains(kind));
+                if (!s.Hidden && (kind == "listeningpost" || kind == "powernode")) { s.Group = "Capture points"; s.GroupRank = 4; }
+                else if (!s.Buildable) { s.Group = "Other (map, campaign, stratagem)"; s.GroupRank = 9; }
+                else if (kind == "hq") { s.Group = "Headquarters"; s.GroupRank = 0; }
+                else if (producerIds.Contains(id) || producerStems.Contains(Stem(id)) || kind.StartsWith("production", StringComparison.Ordinal)) { s.Group = "Production"; s.GroupRank = 1; }
+                else if (kind.StartsWith("turret", StringComparison.Ordinal) || kind.StartsWith("shield", StringComparison.Ordinal) || kind.StartsWith("mekgun", StringComparison.Ordinal)) { s.Group = "Defences"; s.GroupRank = 2; }
+                else { s.Group = "Economy & support"; s.GroupRank = 3; }
+            }
+            // Heading order, then identifier (keeps base before its upgrade stages: production1_s1, production1_s2, production2_s1 ...).
+            list.Sort((a, b) => a.GroupRank != b.GroupRank ? a.GroupRank.CompareTo(b.GroupRank) : string.CompareOrdinal(a.Identifier, b.Identifier));
+        }
+
+        /// <summary>Identifier without the trailing stage: bdg_spm_production1_s2 -> bdg_spm_production1_s.</summary>
+        private static string Stem(string id)
+        {
+            var i = id.Length;
+            while (i > 0 && char.IsDigit(id[i - 1])) i--;
+            return i > 1 && i < id.Length && id[i - 1] == 's' && id[i - 2] == '_' ? id.Substring(0, i) : id;
+        }
+
+        /// <summary>Third part of bdg_&lt;faction&gt;_&lt;kind&gt;_...: bdg_spm_turretlarge_heavyflamer_s1 -> turretlarge.</summary>
+        private static string Kind(string id)
+        {
+            var parts = id.Split('_');
+            return parts.Length >= 3 && parts[0] == "bdg" ? parts[2] : null;
         }
 
         private static List<SkirmishGroup> Group(List<SkirmishUnit> units, Dictionary<string, StructureEntry> structureById, Dictionary<string, UnitEntry> unitById, Dictionary<string, int> walkOrder)

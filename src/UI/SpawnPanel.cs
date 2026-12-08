@@ -45,6 +45,9 @@ namespace DOW4UnitTester.UI
         private static readonly string[] SectionNames = { "Structures", "Skirmish units", "Game units" };
         private const int SectionStructures = 0, SectionSkirmish = 1, SectionGame = 2;
         private const float SectionHeaderH = 32f;
+        // Structures / Skirmish units / Game units as a horizontal tab row (true) or the vertical accordion (false); config UI.SpawnSectionsHorizontal.
+        private static bool HorizontalSections => Plugin.SpawnSectionsHorizontal.Value;
+        private const float SectionTabH = 44f;
         private int _open = SectionSkirmish;
 
         // Cache of the filtered lists of all three sections, rebuilt when their inputs change (Draw runs several times per frame).
@@ -63,19 +66,8 @@ namespace DOW4UnitTester.UI
             var left = x + pad;
             var panel = new Rect(x, y0, width, Plugin.SpawnCollapsed.Value ? UiStyle.TitleH : Height);
             OverlayHover.Mark(panel);   // clicks over the panel do not reach the game (PickingSystem.OverUI postfix)
-            var y = UiStyle.CollapsiblePanel(panel, "Spawn", Plugin.SpawnCollapsed, out var folded, "click an entry: it spawns at the crosshair");
+            var y = UiStyle.CollapsiblePanel(panel, "Spawn", Plugin.SpawnCollapsed, out var folded, "click: spawn for me at the crosshair");
             if (folded) return;
-
-            // ---- Owner ----
-            UiStyle.Label(new Rect(left, y, 100f, UiStyle.Row), "Spawn for:", UiStyle.Dim);
-            var ownerW = (inner - 100f - UiStyle.Gap) / 2f;
-            var me = _w.MySlot;
-            var enemy = _w.EnemySlot;
-            if (UiStyle.ToggleButton(new Rect(left + 100f, y, ownerW - 4f, UiStyle.Row), $"Me  (slot {SlotText(me)})", !_w.SpawnForEnemy))
-                _w.SpawnForEnemy = false;
-            if (UiStyle.ToggleButton(new Rect(left + 100f + ownerW + UiStyle.Gap, y, ownerW - 4f, UiStyle.Row), $"Enemy  (slot {SlotText(enemy)})", _w.SpawnForEnemy))
-                _w.SpawnForEnemy = true;
-            y += UiStyle.Row + UiStyle.GroupGap;
 
             // ---- Faction tabs (widths proportional to the label length) ----
             y = DrawTabs(left, y, inner);
@@ -94,8 +86,40 @@ namespace DOW4UnitTester.UI
             const float headerStride = SectionHeaderH + 4f;
             const float positionLineH = 22f;   // the "x–y of n" line under the open list
             var regionBottom = panel.yMax - footerH;
+            var horizontal = HorizontalSections;
+            if (horizontal)
+            {
+                // Horizontal section tabs (name + count), the open section's list directly below.
+                var tabW = inner / SectionNames.Length;
+                var ev = Event.current;
+                for (var s = 0; s < SectionNames.Length; s++)
+                {
+                    var open = s == _open;
+                    var tr = new Rect(left + s * tabW, y, tabW, SectionTabH);
+                    var cell = new Rect(tr.x + (s > 0 ? 1f : 0f), tr.y, tr.width - (s > 0 ? 1f : 0f), tr.height);
+                    var hover = ev != null && tr.Contains(ev.mousePosition);
+                    UiStyle.Fill(cell, open ? UiStyle.SectionOpenBg : hover ? UiStyle.SectionHoverBg : UiStyle.SectionBg);
+                    UiStyle.Fill(new Rect(tr.x, tr.yMax - 3f, tr.width, 3f), open ? UiStyle.Accent : new Color(0f, 0f, 0f, 0f));
+                    UiStyle.Label(new Rect(tr.x + 6f, tr.y + 3f, tr.width - 12f, 22f), SectionNames[s],
+                        open ? Color.white : UiStyle.Text, UiStyle.FontNormal, TextAnchor.MiddleCenter, bold: true);
+                    UiStyle.Label(new Rect(tr.x + 6f, tr.y + 23f, tr.width - 12f, 16f), CountText(s),
+                        open ? Color.white : UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleCenter);
+                    if (ev != null && ev.type == EventType.MouseDown && ev.button == 0 && hover)
+                    {
+                        if (!open) { _open = s; _first = 0; }
+                        ev.Use();
+                    }
+                }
+                y += SectionTabH;
+                var hListH = regionBottom - y - positionLineH - 4f;
+                var hListRect = new Rect(left, y, inner, hListH);
+                UiStyle.Fill(hListRect, UiStyle.GroupBg);
+                UiStyle.Outline(hListRect, UiStyle.PanelBorder);
+                DrawList(hListRect, _sections[_open], _open);
+                y += hListH + positionLineH + 4f;
+            }
             var listH = regionBottom - y - SectionNames.Length * headerStride - positionLineH - 4f;
-            for (var s = 0; s < SectionNames.Length; s++)
+            for (var s = 0; s < SectionNames.Length && !horizontal; s++)
             {
                 var open = s == _open;
                 var hr = new Rect(left, y, inner, SectionHeaderH);
@@ -157,6 +181,8 @@ namespace DOW4UnitTester.UI
             return y + tabH;
         }
 
+        private const float EnemyBtnW = 104f;
+
         private void DrawList(Rect listRect, List<Item> items, int section)
         {
             if (!_w.CatalogueLoaded)
@@ -208,6 +234,13 @@ namespace DOW4UnitTester.UI
                 var rowHover = UiStyle.Hover(r);
                 UiStyle.Fill(r, rowHover ? UiStyle.RowHover : (i % 2 == 1 ? UiStyle.RowAlt : new Color(0f, 0f, 0f, 0f)));
                 UiStyle.Fill(new Rect(r.x, r.y, 2f, r.height), rowHover ? UiStyle.Accent : new Color(0f, 0f, 0f, 0f));
+                // "SPAWN ENEMY" at the right end, drawn before the row button so it takes clicks over its own area.
+                var enemyR = new Rect(r.xMax - EnemyBtnW - 2f, r.y + 2f, EnemyBtnW, r.height - 4f);
+                if (UiStyle.Button(enemyR, "SPAWN ENEMY", UiStyle.ButtonKind.Danger, UiStyle.FontSmall))
+                {
+                    if (item.Structure != null) _w.RequestSpawnStructure(item.Structure, forEnemy: true);
+                    else _w.RequestSpawn(item.Unit, forEnemy: true);
+                }
                 if (UiStyle.InvisibleButton(r))
                 {
                     // The item comes from the tab, section and search drawn in this very frame and is captured by the queued spawn.
@@ -215,7 +248,7 @@ namespace DOW4UnitTester.UI
                     else _w.RequestSpawn(item.Unit);
                 }
                 // Text drawn on top of the (empty) button; labels take no mouse input, so the click still hits the button.
-                var indent = section == SectionSkirmish ? 14f : 0f;   // unit rows sit under their group header
+                var indent = section == SectionSkirmish || section == SectionStructures ? 14f : 0f;   // unit rows sit under their group header
                 // Columns: title | cost badges | dim identifier (shrinks first).
                 var titleW = rowW * 0.44f;
                 const float costW = 150f;
@@ -223,7 +256,7 @@ namespace DOW4UnitTester.UI
                 UiStyle.Label(new Rect(r.x + 10f + indent, r.y, titleW - 14f - indent, r.height), Ellipsize(item.Name, titleW - 14f - indent, 7.6f), rowHover ? Color.white : UiStyle.Text);
                 UiStyle.CostBadges(new Rect(r.x + titleW, r.y, costW - 6f, r.height),
                     item.Structure != null ? PriceTable.ForStructure(item.Structure.Identifier) : PriceTable.ForUnit(item.Id));
-                var idW = r.xMax - idX - 10f;
+                var idW = r.xMax - EnemyBtnW - 8f - idX - 10f;
                 if (idW > 40f)
                     UiStyle.Label(new Rect(idX, r.y, idW, r.height), Ellipsize(item.Id, idW, 6.2f), UiStyle.Dim, UiStyle.FontSmall, TextAnchor.MiddleRight);
             }
@@ -273,8 +306,12 @@ namespace DOW4UnitTester.UI
             if (_cacheFaction == _factionIndex && _cacheSearch == _search && _cacheDebug == _w.ShowDebugUnits && _cacheVersion == version) return;
             var faction = GameBridge.PlayableFactions[_factionIndex];
             foreach (var list in _sections) list.Clear();
-            foreach (var st in _w.GetStructures(faction, _search))
-                _sections[SectionStructures].Add(new Item { Name = st.Title, Id = st.Identifier, Structure = st });
+            foreach (var (title, items) in _w.GetStructureGroups(faction, _search))
+            {
+                _sections[SectionStructures].Add(new Item { Name = title, Id = items.Count == 1 ? "1 structure" : $"{items.Count} structures", IsHeader = true });
+                foreach (var st in items)
+                    _sections[SectionStructures].Add(new Item { Name = st.Title, Id = st.Identifier, Structure = st });
+            }
             foreach (var (group, units) in _w.GetSkirmishGroups(faction, _search))
             {
                 _sections[SectionSkirmish].Add(new Item { Name = group.Title, Id = units.Count == 1 ? "1 unit" : $"{units.Count} units", IsHeader = true });

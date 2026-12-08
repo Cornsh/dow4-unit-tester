@@ -224,10 +224,56 @@ namespace DOW4UnitTester.UI
         internal static float CollapsiblePanel(Rect r, string title, ConfigEntry<bool> collapsed, out bool folded, string hint = null)
         {
             folded = collapsed.Value;
+            if (TabBody)
+            {
+                // Horizontal tab mode: the tab bar (TabBar) occupies the title area; draw only the body below it.
+                if (folded) return r.y + TitleH;
+                var body = new Rect(r.x, r.y + TitleH, r.width, Math.Max(0f, r.height - TitleH));
+                Fill(body, PanelBg);
+                Outline(body, PanelBorder);
+                return r.y + TitleH + Pad;
+            }
             var bar = new Rect(r.x, r.y, r.width, TitleH);
             var y = PanelCore(folded ? bar : r, title, hint, folded ? ">" : "v", true);
             FoldClick(bar, collapsed);
             return y;
+        }
+
+        /// <summary>While true, CollapsiblePanel draws no title bar (the panels sit under a horizontal TabBar).</summary>
+        internal static bool TabBody;
+
+        /// <summary>
+        /// Horizontal tab row for the main column (Spawn / Settings / Army value). One tab open at a time; clicking the open
+        /// tab folds it, so only the row stays. State lives in the panels' Collapsed config entries.
+        /// </summary>
+        internal static void TabBar(Rect r, string[] titles, ConfigEntry<bool>[] collapsed)
+        {
+            var e = Event.current;
+            var open = -1;
+            for (var i = 0; i < collapsed.Length; i++)
+                if (!collapsed[i].Value) { if (open < 0) open = i; else collapsed[i].Value = true; }
+            Fill(r, TitleBg);
+            var w = r.width / titles.Length;
+            for (var i = 0; i < titles.Length; i++)
+            {
+                var tr = new Rect(r.x + i * w, r.y, w, r.height);
+                var active = i == open;
+                var cell = new Rect(tr.x + (i > 0 ? 1f : 0f), tr.y, tr.width - (i > 0 ? 1f : 0f), tr.height);
+                Fill(cell, active ? SectionOpenBg : Hover(tr) ? SectionHoverBg : SectionBg);
+                Fill(new Rect(tr.x, tr.yMax - 3f, tr.width, 3f), active ? Accent : Color.clear);
+                Icons.Chevron(new Rect(tr.x + 8f, tr.y + (tr.height - 18f) / 2f, 18f, 18f), active, active ? Color.white : Dim);
+                Label(new Rect(tr.x + 28f, tr.y, tr.width - 32f, tr.height), titles[i], active ? Color.white : Text, FontNormal,
+                    TextAnchor.MiddleLeft, bold: true);
+                if (e != null && e.type == EventType.MouseDown && e.button == 0 && tr.Contains(e.mousePosition))
+                {
+                    collapsed[i].Value = !collapsed[i].Value;
+                    if (!collapsed[i].Value)
+                        for (var j = 0; j < collapsed.Length; j++)
+                            if (j != i && !collapsed[j].Value) collapsed[j].Value = true;
+                    e.Use();
+                }
+            }
+            Outline(r, PanelBorder);
         }
 
         /// <summary>Left click inside r toggles the entry (saved by BepInEx); the event is consumed. Returns true if toggled.</summary>

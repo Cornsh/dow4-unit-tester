@@ -43,6 +43,7 @@ namespace DOW4UnitTester.UI
         private float _distance = 40f;   // command-file batches only
         private string _status = "Start an offline skirmish; the unit list loads automatically.";
         private Key _toggleKey = Key.F9;
+        private Key _swapKey = Key.None;
         private readonly SpawnPanel _spawnPanel;
         private readonly SettingsPanel _settingsPanel;
         private readonly SelectionOverlay _selectionOverlay;
@@ -58,6 +59,11 @@ namespace DOW4UnitTester.UI
         /// Drag the column's left edge (width, right edge fixed) or the Spawn panel's bottom edge (height). Sizes are saved
         /// to UI.ColumnWidth / UI.SpawnHeight when the mouse is released.
         /// </summary>
+        private static readonly string[] TabTitles3 = { "Army value", "Spawn", "Settings" };
+        private static readonly string[] TabTitles2 = { "Spawn", "Settings" };
+        private static BepInEx.Configuration.ConfigEntry<bool>[] TabEntries3 => new[] { Plugin.ArmyCollapsed, Plugin.SpawnCollapsed, Plugin.SettingsCollapsed };
+        private static BepInEx.Configuration.ConfigEntry<bool>[] TabEntries2 => new[] { Plugin.SpawnCollapsed, Plugin.SettingsCollapsed };
+
         private void HandleResize(Rect widthGrip, Rect heightGrip, float right, float top, float maxW, float maxH)
         {
             var e = Event.current;
@@ -97,6 +103,11 @@ namespace DOW4UnitTester.UI
                 Plugin.Logger.LogWarning($"Invalid ToggleKey '{Plugin.ToggleKey.Value}', using F9.");
                 _toggleKey = Key.F9;
             }
+            if (!string.IsNullOrWhiteSpace(Plugin.SwapSidesKey.Value) && !Enum.TryParse(Plugin.SwapSidesKey.Value, true, out _swapKey))
+            {
+                Plugin.Logger.LogWarning($"Invalid SwapSidesKey '{Plugin.SwapSidesKey.Value}', swap hotkey off.");
+                _swapKey = Key.None;
+            }
             _spawnPanel = new SpawnPanel(this);
             _settingsPanel = new SettingsPanel(this);
             _selectionOverlay = new SelectionOverlay(this);
@@ -116,6 +127,17 @@ namespace DOW4UnitTester.UI
             }
         }
 
+        /// <summary>User-facing swap hotkey, e.g. "Ctrl+F10" (empty when off).</summary>
+        internal string SwapKeyName => _swapKey == Key.None ? "" : Plugin.ToggleModifierName == "None" ? _swapKey.ToString() : $"{Plugin.ToggleModifierName}+{_swapKey}";
+
+        /// <summary>Take control of the other test slot (SWAP SIDES button / hotkey / "Control slot N"): Game.SwitchBattleSlot via VisionControl.</summary>
+        internal void SwapSides()
+        {
+            var other = EnemySlot;
+            if (MySlot <= 0 || other <= 0 || other == MySlot) return;
+            Enqueue(() => { Status = VisionControl.SwitchControl(other) ? $"Now controlling slot {other}" : $"Switch to slot {other} failed (see log)."; });
+        }
+
         // ---- State shared with the panels ----
         /// <summary>User-facing toggle combination, e.g. "Ctrl+F9".</summary>
         internal string ToggleKeyName => Plugin.ToggleModifierName == "None" ? _toggleKey.ToString() : $"{Plugin.ToggleModifierName}+{_toggleKey}";
@@ -127,7 +149,6 @@ namespace DOW4UnitTester.UI
         internal int SlotA => _a.Slot;
         internal int SlotB => _b.Slot;
         /// <summary>Spawn for the enemy slot instead of the slot the local player controls (default: me).</summary>
-        internal bool SpawnForEnemy { get; set; }
         /// <summary>Veterancy 0..5 for the next manual spawns.</summary>
         internal int SpawnVeterancy { get; set; }
         /// <summary>Starting health fraction 0.1..1 for the next manual spawns.</summary>
@@ -148,7 +169,6 @@ namespace DOW4UnitTester.UI
             }
         }
 
-        internal int OwnerSlot => SpawnForEnemy ? EnemySlot : MySlot;
 
         internal void Enqueue(Action work) => _pending.Enqueue(work);
 
@@ -190,11 +210,11 @@ namespace DOW4UnitTester.UI
 
         internal void RequestLoadUnits() => _pending.Enqueue(LoadUnits);
 
-        /// <summary>Queue a single-squad spawn of <paramref name="unit"/> for the chosen owner at the screen centre.</summary>
-        internal void RequestSpawn(UnitEntry unit)
+        /// <summary>Queue a single-squad spawn of <paramref name="unit"/> for me (or the enemy test slot) at the screen centre.</summary>
+        internal void RequestSpawn(UnitEntry unit, bool forEnemy = false)
         {
             if (unit == null) return;
-            var slot = OwnerSlot;
+            var slot = forEnemy ? EnemySlot : MySlot;
             var vet = SpawnVeterancy;
             var health = SpawnHealth;
             _pending.Enqueue(() => SpawnSingle(unit, slot, vet, health));
@@ -227,6 +247,9 @@ namespace DOW4UnitTester.UI
                 _visible = !_visible;
                 if (!_visible) _textFocus = false;
             }
+            if (keyboard != null && _swapKey != Key.None && !_textFocus && GameBridge.IsTesterAllowed
+                && keyboard[_swapKey].wasPressedThisFrame && ModifierHeld(keyboard))
+                SwapSides();
 
             Integration.SelectionBridge.Tick(Time.realtimeSinceStartup);
             Integration.ArmyValue.Tick(Time.realtimeSinceStartup, _a.Slot, _b.Slot);
@@ -315,10 +338,19 @@ namespace DOW4UnitTester.UI
                 // Top row (same place whether the tester is open or closed): UT icon at the right edge, the "Playing" panel
                 // directly left of it. Fixed height so folding "Playing" never moves the column below.
                 const float topRowH = 42f;
-                var iconW = showBar ? 36f + UiStyle.Gap : 0f;
+                const float swapW = 120f;
+                var iconW = showBar ? 36f + UiStyle.Gap + swapW + UiStyle.Gap : 0f;
                 if (showSide) _sidePanel.Draw(logicalW - UiStyle.RightMargin - iconW - SidePanel.Width, cy);
                 if (showBar)
                 {
+                    // Always-visible SWAP SIDES button directly left of the UT icon (same as "Control slot N" / the hotkey).
+                    var sr = new Rect(logicalW - UiStyle.RightMargin - 36f - UiStyle.Gap - swapW, cy, swapW, 36f);
+                    OverlayHover.Mark(sr);
+                    var oldEnabled = GUI.enabled;
+                    GUI.enabled = oldEnabled && MySlot > 0 && EnemySlot > 0 && EnemySlot != MySlot;
+                    if (UiStyle.Button(sr, "SWAP SIDES")) SwapSides();
+                    GUI.enabled = oldEnabled;
+
                     // Small always-visible toggle icon in the top-right corner (same as the toggle key); highlighted while
                     // the tester is open. The tester column starts below it.
                     const float icon = 36f;
@@ -331,22 +363,36 @@ namespace DOW4UnitTester.UI
                     }
                 }
                 if (showBar || showSide) cy += topRowH + UiStyle.Gap;
+                var columnTop = cy;
                 if (_visible)
                 {
                     // Resize handles are handled before the panels so their edge strips win over title-bar clicks.
+                    // Horizontal tabs (Army value | Spawn | Settings) in one row; the open tab's panel sits directly below,
+                    // drawn without its own title bar (its rect still starts at the row, the row covers that title area).
                     var spawnOpen = !Plugin.SpawnCollapsed.Value;
-                    var maxSpawnH = 1080f - cy - 2 * UiStyle.TitleH - BottomMargin;
+                    var maxSpawnH = 1080f - cy - BottomMargin;
                     SpawnPanel.Height = Math.Clamp(_drag == 2 ? _dragValue : Plugin.SpawnHeight.Value, SpawnPanel.MinHeight, Math.Max(SpawnPanel.MinHeight, maxSpawnH));
-                    var colBottom = cy + (spawnOpen ? SpawnPanel.Height : UiStyle.TitleH) + _settingsPanel.Height + (showArmy ? _armyPanel.LastHeight : 0f);
+                    var bodyH = spawnOpen ? SpawnPanel.Height
+                        : !Plugin.SettingsCollapsed.Value ? _settingsPanel.Height
+                        : showArmy && !Plugin.ArmyCollapsed.Value ? _armyPanel.LastHeight
+                        : UiStyle.TitleH;
+                    var colBottom = cy + bodyH;
                     var widthGrip = new Rect(colX - 5f, cy, 10f, colBottom - cy);
                     var heightGrip = new Rect(colX, cy + SpawnPanel.Height - 5f, colW, 10f);
                     HandleResize(widthGrip, spawnOpen ? heightGrip : Rect.zero, colX + colW, cy, maxColW, maxSpawnH);
 
-                    _spawnPanel.Draw(colX, cy, colW);
-                    cy += Plugin.SpawnCollapsed.Value ? UiStyle.TitleH : SpawnPanel.Height;
-                    _settingsPanel.Draw(colX, cy, colW);
-                    cy += _settingsPanel.Height;
-                    if (showArmy) _armyPanel.Draw(colX, cy, colW);
+                    var tabRect = new Rect(colX, cy, colW, UiStyle.TitleH);
+                    OverlayHover.Mark(tabRect);
+                    UiStyle.TabBody = true;
+                    try
+                    {
+                        _spawnPanel.Draw(colX, cy, colW);
+                        _settingsPanel.Draw(colX, cy, colW);
+                        if (showArmy) _armyPanel.Draw(colX, cy, colW);
+                    }
+                    finally { UiStyle.TabBody = false; }
+                    if (showArmy) UiStyle.TabBar(tabRect, TabTitles3, TabEntries3);
+                    else UiStyle.TabBar(tabRect, TabTitles2, TabEntries2);
 
                     // Grip feedback: amber line while hovered or dragging.
                     OverlayHover.Mark(widthGrip);
@@ -358,7 +404,7 @@ namespace DOW4UnitTester.UI
 
                 // Selection overlay below the top row: tester open, left of the column; closed, at the right edge.
                 var ox = _visible ? colX - UiStyle.PanelGap - SelectionOverlay.Width : logicalW - UiStyle.RightMargin - SelectionOverlay.Width;
-                var oy = cy;
+                var oy = columnTop;
                 if (showOverlay)
                 {
                     _selectionOverlay.Draw(ox, oy);
@@ -367,7 +413,7 @@ namespace DOW4UnitTester.UI
 
                 // Army value with the window closed (only when UI.ArmyValueAlwaysVisible): left of the side/selection column.
                 if (showArmy && !_visible)
-                    _armyPanel.Draw(ox - UiStyle.PanelGap - ArmyPanel.Width, cy);
+                    _armyPanel.Draw(ox - UiStyle.PanelGap - ArmyPanel.Width, columnTop);
             }
             finally
             {
@@ -482,6 +528,7 @@ namespace DOW4UnitTester.UI
         private int _combatStep;
         private float _nextCombatStepAt;
 
+
         private void StartCombat()
         {
             _combatStep = 1;
@@ -577,6 +624,19 @@ namespace DOW4UnitTester.UI
             return list.FindAll(s => (_showDebugUnits || !s.Hidden) && Matches(s.LocalizedName, s.DisplayName, s.Identifier, search));
         }
 
+        /// <summary>Structures of a faction grouped under their headings (Catalogue order), filtered like GetStructures.</summary>
+        internal List<(string title, List<StructureEntry> items)> GetStructureGroups(Faction faction, string search)
+        {
+            var result = new List<(string, List<StructureEntry>)>();
+            foreach (var s in GetStructures(faction, search))
+            {
+                var title = s.Group ?? "Structures";
+                if (result.Count == 0 || result[result.Count - 1].Item1 != title) result.Add((title, new List<StructureEntry>()));
+                result[result.Count - 1].Item2.Add(s);
+            }
+            return result;
+        }
+
         /// <summary>Search matches the localized name, the internal name or the identifier.</summary>
         private static bool Matches(string localized, string name, string id, string search)
             => search.Length == 0
@@ -584,11 +644,11 @@ namespace DOW4UnitTester.UI
                || (name ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                || (id ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
 
-        /// <summary>Queue a finished structure of <paramref name="structure"/> for the chosen owner at the screen centre.</summary>
-        internal void RequestSpawnStructure(StructureEntry structure)
+        /// <summary>Queue a finished structure of <paramref name="structure"/> for me (or the enemy test slot) at the screen centre.</summary>
+        internal void RequestSpawnStructure(StructureEntry structure, bool forEnemy = false)
         {
             if (structure == null) return;
-            var slot = OwnerSlot;
+            var slot = forEnemy ? EnemySlot : MySlot;
             _pending.Enqueue(() =>
             {
                 if (slot <= 0) { _status = "No battle slot yet: start a skirmish first."; return; }

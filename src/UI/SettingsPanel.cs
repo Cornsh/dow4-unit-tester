@@ -12,7 +12,7 @@ namespace DOW4UnitTester.UI
     internal sealed class SettingsPanel
     {
         internal const float Width = 360f;
-        private static readonly float[] RequestedSpeeds = { 0.5f, 1.0f, 1.5f, 2.0f };
+        private static readonly float[] RequestedSpeeds = { 0.5f, 1.0f, 2.0f, 5.0f, 10.0f };   // game allows up to 5 (PossibleTimeScales); 10 is appended by GameBridge.EnsureSpeed
 
         private readonly TesterWindow _w;
         private float _height = 640f;   // measured on the previous frame, so the background fits the content
@@ -46,6 +46,10 @@ namespace DOW4UnitTester.UI
             var selWanted = UiStyle.Checkbox(new Rect(left, y + 2f, inner, row - 4f), selNow, "Selected-units panel");
             if (selWanted != selNow) Plugin.ShowSelectionOverlay.Value = selWanted;
             y += row + 4f;
+            var hsNow = Plugin.SpawnSectionsHorizontal.Value;
+            var hsWanted = UiStyle.Checkbox(new Rect(left, y + 2f, inner, row - 4f), hsNow, "Spawn lists as horizontal tabs");
+            if (hsWanted != hsNow) Plugin.SpawnSectionsHorizontal.Value = hsWanted;
+            y += row + 4f;
 
             var speeds = GameBridge.GetSpeeds();
             var si = GameBridge.CurrentSpeedIndex;
@@ -60,7 +64,7 @@ namespace DOW4UnitTester.UI
             {
                 var req = RequestedSpeeds[i];
                 var selected = haveSpeed && Math.Abs(speeds[si] - req) < 0.01f;
-                var label = req.ToString("0.#", CultureInfo.InvariantCulture) + "x";
+                var label = req.ToString("0.##", CultureInfo.InvariantCulture) + "x";
                 if (UiStyle.ToggleButton(new Rect(left + i * (bw + UiStyle.Gap), y, bw, row), label, selected))
                     _w.Enqueue(() => GameBridge.SetSpeed(req));
             }
@@ -81,7 +85,8 @@ namespace DOW4UnitTester.UI
             var half = (inner - UiStyle.Gap) / 2f;
             DrawAiToggle(new Rect(left, y + 2f, half, row - 4f), _w.SlotA);
             DrawAiToggle(new Rect(left + half + UiStyle.Gap, y + 2f, half, row - 4f), _w.SlotB);
-            y += row + UiStyle.GroupGap;
+            y += row + 4f;
+            y += UiStyle.GroupGap;
 
             // ---- Resources (Game.AddResource acts on the local player's slot) ----
             y = UiStyle.Header(left, y, inner, "Resources");

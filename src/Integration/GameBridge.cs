@@ -283,8 +283,36 @@ namespace DOW4UnitTester.Integration
             get { try { return TimeScale?.CurrentTimeIndex ?? -1; } catch { return -1; } }
         }
 
+        /// <summary>
+        /// The game only offers up to x5 (TimeScaleManager._possibleTimeScale). For a faster request, append it to that
+        /// instance array (existing indices unchanged), so SetTimeIndex can select it.
+        /// </summary>
+        private static void EnsureSpeed(float multiplier)
+        {
+            try
+            {
+                var tsm = TimeScale?.TryCast<KingArt.TimeScale.TimeScaleManager>();
+                if (tsm == null) return;
+                var arr = tsm._possibleTimeScale;
+                if (arr == null) return;
+                for (var i = 0; i < arr.Length; i++)
+                    if (Math.Abs(arr[i] - multiplier) < 0.01f) return;
+                if (multiplier <= arr[arr.Length - 1]) return;   // only extend above the game's maximum
+                var next = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<float>(arr.Length + 1);
+                for (var i = 0; i < arr.Length; i++) next[i] = arr[i];
+                next[arr.Length] = multiplier;
+                tsm._possibleTimeScale = next;
+                Plugin.Logger.LogInfo($"Added game speed x{multiplier} to TimeScaleManager._possibleTimeScale (now {next.Length} entries).");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger.LogWarning($"Could not add game speed x{multiplier}: {ex.Message}");
+            }
+        }
+
         internal static bool SetSpeed(float multiplier)
         {
+            EnsureSpeed(multiplier);
             var speeds = GetSpeeds();
             if (speeds.Length == 0) return false;
             var best = 0;
